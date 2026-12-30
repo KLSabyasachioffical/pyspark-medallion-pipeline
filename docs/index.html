@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PySpark Medallion Pipeline: see it run</title>
+<meta name="description" content="Step through a real run of an incremental Bronze, Silver and Gold pipeline built with PySpark and Delta Lake.">
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--card:#fff;--ink:#17202a;--mute:#566270;--line:#d8dee5;--bronze:#9a5b2e;--silver:#6b7a8a;--gold:#a87a08;--bad:#b3261e;--badbg:#fbeae8;--dup:#5b5f97;--dupbg:#ecedf7;--ok:#1d6b46;--okbg:#e5f3ec;--btn:#17202a;--btnink:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#11161c;--card:#1a2129;--ink:#e8edf2;--mute:#a0adba;--line:#303a45;--bronze:#d08a57;--silver:#a3b2c1;--gold:#d9a72c;--bad:#ff9a90;--badbg:#3b1f1d;--dup:#b4b8f0;--dupbg:#272a45;--ok:#7fd3a8;--okbg:#17352a;--btn:#e8edf2;--btnink:#11161c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:48px 24px 64px}
+h1{font-size:clamp(28px,4.5vw,42px);line-height:1.12;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+h2{font-size:21px;margin:0 0 4px}
+p{margin:0 0 12px;max-width:68ch}
+.mute{color:var(--mute)}
+a{color:inherit;text-underline-offset:3px}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:28px 0 16px}
+button{font:inherit;font-weight:600;padding:11px 18px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.main{background:var(--btn);color:var(--btnink);border-color:var(--btn)}
+button:focus-visible,a:focus-visible,.scroll:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.status{min-height:52px;padding:13px 16px;border-radius:8px;background:var(--card);border:1px solid var(--line);margin-bottom:20px}
+.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.layer{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--c);border-radius:8px;padding:16px;min-width:0}
+.layer h3{margin:0;font-size:16px}
+.layer small{display:block;color:var(--mute);min-height:42px;line-height:1.4}
+.num{font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2;margin-top:8px}
+.files{list-style:none;margin:10px 0 0;padding:0;font-size:14px}
+.files li{display:flex;justify-content:space-between;gap:8px;padding:4px 0}
+.files li.done{color:var(--ok)}
+.sub{font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}
+.check{margin:14px 0 0;padding:12px 16px;border-radius:8px;background:var(--okbg);color:var(--ok);font-weight:600;font-variant-numeric:tabular-nums}
+.check.idle{background:transparent;color:var(--mute);border:1px dashed var(--line);font-weight:400}
+section{margin-top:44px}
+.scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;margin-top:12px}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+th{color:var(--mute);font-weight:600}
+.tag{display:inline-block;padding:2px 9px;border-radius:5px;font-weight:600;font-size:13px}
+.silver{background:var(--okbg);color:var(--ok)}.rejected{background:var(--badbg);color:var(--bad)}.duplicate{background:var(--dupbg);color:var(--dup)}
+.empty{padding:22px 16px;color:var(--mute)}
+.two{display:grid;grid-template-columns:3fr 2fr;gap:32px}
+.row{display:grid;grid-template-columns:96px 1fr 92px;gap:12px;align-items:center;padding:7px 0;font-size:15px}
+.track{height:18px}
+.fill{height:100%;width:0;background:var(--gold);border-radius:0 4px 4px 0;transition:width .5s}
+.row b{text-align:right;font-variant-numeric:tabular-nums}
+.reasons{margin:12px 0 0;padding:0;list-style:none;font-size:15px}
+.reasons li{display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+footer{margin-top:52px;padding-top:20px;border-top:1px solid var(--line);font-size:14px;color:var(--mute)}
+@media(max-width:820px){.flow{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}}
+@media(max-width:480px){main{padding:32px 16px 48px}.flow{grid-template-columns:1fr}.layer small{min-height:0}button{flex:1 1 100%}}
+@media(prefers-reduced-motion:reduce){.fill{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>Watch messy order files become trusted sales numbers</h1>
+<p>Each click processes one day of orders through Bronze, Silver and Gold tables, built with PySpark and Delta Lake.</p>
+<p class="mute">This page replays a recorded run on made-up data. Spark isn't running in your browser. <a href="https://github.com/KLSabyasachioffical/pyspark-medallion-pipeline">See the code on GitHub</a></p>
+
+<div class="bar">
+<button class="main" id="next">Process first file</button>
+<button id="reset">Start over</button>
+</div>
+<div class="status" id="status" role="status"></div>
+
+<div class="flow">
+<div class="layer" style="--c:var(--line)"><h3>Landing folder</h3><small>CSV files waiting to be loaded</small><ul class="files" id="files"></ul></div>
+<div class="layer" style="--c:var(--bronze)"><h3>Bronze</h3><small>Raw rows, exactly as received</small><div class="num" id="nb">0</div><div class="sub">rows stored</div></div>
+<div class="layer" style="--c:var(--silver)"><h3>Silver</h3><small>Valid orders, one row each</small><div class="num" id="ns">0</div><div class="sub" id="ss">orders</div></div>
+<div class="layer" style="--c:var(--gold)"><h3>Gold</h3><small>Completed sales, ready to report</small><div class="num" id="ng">0</div><div class="sub">revenue</div></div>
+</div>
+<div class="check idle" id="check"></div>
+
+<section>
+<h2>What happened to the rows</h2>
+<p class="mute" id="exnote">Examples from the latest file, with their original values.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Example rows"><div id="rows"></div></div>
+</section>
+
+<section class="two">
+<div>
+<h2>Revenue by category</h2>
+<p class="mute">Gold table, completed orders only, all files so far.</p>
+<div id="bars"></div>
+</div>
+<div>
+<h2>Why rows were rejected</h2>
+<p class="mute">Kept in a quarantine table so they can be fixed.</p>
+<ul class="reasons" id="reasons"></ul>
+</div>
+</section>
+
+<footer>Run recorded <span id="when"></span>. Recreate this page with <code>python -m lakehouse.report</code>.</footer>
+</main>
+<script type="application/json" id="data">{"generated": "30 Dec 2026, 08:52 UTC", "batches": [{"file": "orders_2026-01-01.csv", "date": "2026-01-01", "read": 1021, "rejected": 26, "duplicates": 21, "silver": 974, "examples": [{"order_id": "ORD-000001", "customer_id": "CUST-0164", "category": "Books", "quantity": "1", "unit_price": "372.07", "status": "completed", "updated_at": "2026-01-01 08:07:36", "outcome": "silver", "reason": ""}, {"order_id": "ORD-000002", "customer_id": "CUST-0190", "category": "Books", "quantity": "5", "unit_price": "213.85", "status": "completed", "updated_at": "2026-01-01 03:24:40", "outcome": "silver", "reason": ""}, {"order_id": "ORD-000061", "customer_id": "CUST-0148", "category": "Electronics", "quantity": "4", "unit_price": "249.72", "status": "completed", "updated_at": "2026-01-01 05:22:22", "outcome": "silver", "reason": ""}, {"order_id": "ORD-000061", "customer_id": "CUST-0148", "category": "Electronics", "quantity": "4", "unit_price": "249.72", "status": "completed", "updated_at": "2026-01-01 05:22:22", "outcome": "duplicate", "reason": ""}, {"order_id": "ORD-000994", "customer_id": "CUST-0024", "category": "Grocery", "quantity": "5", "unit_price": "abc", "status": "completed", "updated_at": "2026-01-01 00:51:09", "outcome": "rejected", "reason": "invalid unit_price"}, {"order_id": "", "customer_id": "CUST-0078", "category": "Grocery", "quantity": "4", "unit_price": "281.84", "status": "pending", "updated_at": "2026-01-01 08:10:28", "outcome": "rejected", "reason": "missing order_id"}, {"order_id": "ORD-000933", "customer_id": "CUST-0159", "category": "Home", "quantity": "-1", "unit_price": "187.97", "status": "pending", "updated_at": "2026-01-01 03:07:17", "outcome": "rejected", "reason": "invalid quantity"}], "reasons": [["invalid unit_price", 10], ["missing order_id", 7], ["invalid quantity", 5], ["invalid updated_at", 4]]}, {"file": "orders_2026-01-02.csv", "date": "2026-01-02", "read": 1017, "rejected": 22, "duplicates": 17, "silver": 978, "examples": [{"order_id": "ORD-001001", "customer_id": "CUST-0095", "category": "Home", "quantity": "5", "unit_price": "281.69", "status": "pending", "updated_at": "2026-01-02 09:36:02", "outcome": "silver", "reason": ""}, {"order_id": "ORD-001002", "customer_id": "CUST-0113", "category": "Home", "quantity": "4", "unit_price": "412.79", "status": "completed", "updated_at": "2026-01-02 18:24:54", "outcome": "silver", "reason": ""}, {"order_id": "ORD-001101", "customer_id": "CUST-0019", "category": "Home", "quantity": "4", "unit_price": "175.11", "status": "pending", "updated_at": "2026-01-02 07:04:40", "outcome": "silver", "reason": ""}, {"order_id": "ORD-001101", "customer_id": "CUST-0019", "category": "Home", "quantity": "4", "unit_price": "175.11", "status": "pending", "updated_at": "2026-01-02 07:04:40", "outcome": "duplicate", "reason": ""}, {"order_id": "", "customer_id": "CUST-0053", "category": "Books", "quantity": "1", "unit_price": "440.74", "status": "pending", "updated_at": "2026-01-02 06:21:22", "outcome": "rejected", "reason": "missing order_id"}, {"order_id": "ORD-001930", "customer_id": "CUST-0025", "category": "Home", "quantity": "2", "unit_price": "abc", "status": "cancelled", "updated_at": "2026-01-02 02:10:48", "outcome": "rejected", "reason": "invalid unit_price"}, {"order_id": "ORD-001727", "customer_id": "CUST-0057", "category": "Electronics", "quantity": "-1", "unit_price": "222.98", "status": "completed", "updated_at": "2026-01-02 05:17:34", "outcome": "rejected", "reason": "invalid quantity"}], "reasons": [["missing order_id", 8], ["invalid quantity", 6], ["invalid unit_price", 4], ["invalid updated_at", 4]]}, {"file": "orders_2026-01-03.csv", "date": "2026-01-03", "read": 1020, "rejected": 36, "duplicates": 20, "silver": 964, "examples": [{"order_id": "ORD-002001", "customer_id": "CUST-0052", "category": "Electronics", "quantity": "4", "unit_price": "24.03", "status": "completed", "updated_at": "2026-01-03 22:59:36", "outcome": "silver", "reason": ""}, {"order_id": "ORD-002002", "customer_id": "CUST-0158", "category": "Grocery", "quantity": "3", "unit_price": "6.35", "status": "pending", "updated_at": "2026-01-03 18:14:37", "outcome": "silver", "reason": ""}, {"order_id": "ORD-002036", "customer_id": "CUST-0064", "category": "Books", "quantity": "3", "unit_price": "88.35", "status": "cancelled", "updated_at": "2026-01-03 03:46:54", "outcome": "silver", "reason": ""}, {"order_id": "ORD-002036", "customer_id": "CUST-0064", "category": "Books", "quantity": "3", "unit_price": "88.35", "status": "cancelled", "updated_at": "2026-01-03 03:46:54", "outcome": "duplicate", "reason": ""}, {"order_id": "ORD-002907", "customer_id": "CUST-0034", "category": "Home", "quantity": "3", "unit_price": "abc", "status": "cancelled", "updated_at": "2026-01-03 12:53:17", "outcome": "rejected", "reason": "invalid unit_price"}, {"order_id": "", "customer_id": "CUST-0154", "category": "Books", "quantity": "2", "unit_price": "495.57", "status": "pending", "updated_at": "2026-01-03 00:21:30", "outcome": "rejected", "reason": "missing order_id"}, {"order_id": "ORD-002994", "customer_id": "CUST-0050", "category": "Home", "quantity": "5", "unit_price": "161.30", "status": "pending", "updated_at": "not a date", "outcome": "rejected", "reason": "invalid updated_at"}], "reasons": [["invalid quantity", 13], ["invalid unit_price", 8], ["missing order_id", 8], ["invalid updated_at", 7]]}], "rerun_new_files": 0, "gold": [{"date": "2026-01-01", "category": "books", "orders": 161, "revenue": 133494.97}, {"date": "2026-01-01", "category": "electronics", "orders": 140, "revenue": 105867.82}, {"date": "2026-01-01", "category": "grocery", "orders": 132, "revenue": 98232.61}, {"date": "2026-01-02", "category": "grocery", "orders": 143, "revenue": 106751.2}, {"date": "2026-01-02", "category": "home", "orders": 144, "revenue": 99571.56}, {"date": "2026-01-03", "category": "books", "orders": 139, "revenue": 109533.07}, {"date": "2026-01-01", "category": "home", "orders": 158, "revenue": 120981.84}, {"date": "2026-01-02", "category": "books", "orders": 160, "revenue": 122648.79}, {"date": "2026-01-02", "category": "electronics", "orders": 135, "revenue": 96464.82}, {"date": "2026-01-03", "category": "electronics", "orders": 133, "revenue": 92651.39}, {"date": "2026-01-03", "category": "grocery", "orders": 147, "revenue": 108678.0}, {"date": "2026-01-03", "category": "home", "orders": 160, "revenue": 114367.75}]}</script>
+<script>
+const D=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id);
+const n=x=>Math.round(x).toLocaleString('en-US'),cats=[...new Set(D.gold.map(g=>g.category))].sort();
+const el=(t,txt,cls)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
+const total=c=>D.gold.filter(g=>g.category===c).reduce((a,g)=>a+g.revenue,0),max=Math.max(...cats.map(total));
+let step=0,reran=false;
+const fills={},vals={};
+for(const c of cats){const r=el('div',null,'row'),t=el('div',null,'track'),f=el('div',null,'fill'),v=el('b','0');
+ t.append(f);r.append(el('span',c[0].toUpperCase()+c.slice(1)),t,v);$('bars').append(r);fills[c]=f;vals[c]=v}
+$('when').textContent=D.generated;
+function draw(){
+ const done=D.batches.slice(0,step),last=done.at(-1),sum=k=>done.reduce((a,b)=>a+b[k],0),dates=new Set(done.map(b=>b.date));
+ const gold=D.gold.filter(g=>dates.has(g.date));
+ $('files').replaceChildren(...D.batches.map((b,i)=>{const l=el('li',null,i<step?'done':'');l.append(el('span',b.date),el('span',i<step?'✓ Loaded':'Waiting'));return l}));
+ $('nb').textContent=n(sum('read'));$('ns').textContent=n(sum('silver'));$('ng').textContent=n(gold.reduce((a,g)=>a+g.revenue,0));
+ for(const c of cats){const v=gold.filter(g=>g.category===c).reduce((a,g)=>a+g.revenue,0);fills[c].style.width=v/max*100+'%';vals[c].textContent=n(v)}
+ $('check').className='check'+(last?'':' idle');
+ $('check').textContent=last?`✓ Every row accounted for: ${n(last.read)} read = ${n(last.silver)} to Silver + ${n(last.rejected)} rejected + ${n(last.duplicates)} duplicates`:'After each file, the pipeline checks that no rows went missing.';
+ $('status').textContent=reran?`Ran again: ${D.rerun_new_files} new files, ${D.batches.length} already processed. Nothing was loaded twice.`:last?`${last.file} processed. ${step<D.batches.length?'Only new files are read next time.':'All files are done. Run it again to see what happens.'}`:'Three files are waiting. Process the first one to begin.';
+ $('next').textContent=step===0?'Process first file':step<D.batches.length?'Process next file':'Run it again';
+ if(last){const t=el('table'),h=el('tr');['Result','Order','Customer','Category','Qty','Price','Status','Updated','Reason'].forEach(x=>{const c=el('th',x);c.scope='col';h.append(c)});
+  const th=el('thead');th.append(h);const tb=el('tbody');
+  for(const r of last.examples){const tr=el('tr'),td=el('td');td.append(el('span',{silver:'To Silver',rejected:'Rejected',duplicate:'Duplicate'}[r.outcome],'tag '+r.outcome));tr.append(td);
+   for(const k of ['order_id','customer_id','category','quantity','unit_price','status','updated_at'])tr.append(el('td',r[k]||'(empty)'));
+   tr.append(el('td',r.reason||(r.outcome==='duplicate'?'same order already in file':'')));tb.append(tr)}
+  t.append(th,tb);$('rows').replaceChildren(t)}else $('rows').replaceChildren(el('div','Process a file to see real examples here.','empty'));
+ const m={};for(const b of done)for(const[k,v]of b.reasons)m[k]=(m[k]||0)+v;
+ const e=Object.entries(m).sort((a,b)=>b[1]-a[1]);
+ $('reasons').replaceChildren(...(e.length?e.map(([k,v])=>{const l=el('li');l.append(el('span',k[0].toUpperCase()+k.slice(1)),el('b',v));return l}):[el('li','Nothing rejected yet')]));
+}
+$('next').onclick=()=>{if(step<D.batches.length)step++;else reran=true;draw()};
+$('reset').onclick=()=>{step=0;reran=false;draw()};
+draw();
+</script>
+</body>
+</html>

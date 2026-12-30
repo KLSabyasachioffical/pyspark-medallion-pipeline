@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from lakehouse import pipeline, storage
+from lakehouse import pipeline, report, storage
 from lakehouse.bronze import RAW_COLUMNS
 from lakehouse.quality import BatchCounts, ReconciliationError
 from lakehouse.sample_data import generate
@@ -132,3 +132,10 @@ def test_wrong_columns_are_refused(spark, folders):
 def test_reconciliation_catches_missing_rows():
     with pytest.raises(ReconciliationError):
         BatchCounts("b", bronze=10, rejected=1, duplicates=1, silver=7).check()
+
+
+def test_report_page_uses_real_results(spark, tmp_path):
+    results = report.collect_results(spark, tmp_path)
+    assert [b["read"] for b in results["batches"]] == [1021, 1017, 1020]
+    assert results["rerun_new_files"] == 0
+    assert "__RESULTS__" not in report.render(results)
